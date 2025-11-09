@@ -1,0 +1,39 @@
+pipeline {
+  agent any
+  environment {
+    DOCKERHUB_CREDENTIALS = 'dockerhub-creds'
+    DOCKERHUB_REPO = 'yourdockerhubusername/aceest-fitness'
+    IMAGE_TAG = "${env.BUILD_ID}"
+    SONARQUBE = 'SonarQube'
+  }
+  stages {
+    stage('Checkout') { steps { checkout scm } }
+    stage('Unit Tests') {
+      steps { sh 'python3 -m venv .venv && . .venv/bin/activate && pip install -r app/requirements.txt && pytest -q' }
+    }
+    stage('Build Docker Image') {
+      steps {
+        script {
+          docker.withRegistry('', DOCKERHUB_CREDENTIALS) {
+            def image = docker.build("${DOCKERHUB_REPO}:${IMAGE_TAG}", "-f app/Dockerfile app")
+            image.push()
+            image.push('latest')
+          }
+        }
+      }
+    }
+    stage('SonarQube analysis') {
+      steps {
+        withSonarQubeEnv("${SONARQUBE}") {
+          sh "sonar-scanner -Dsonar.projectKey=aceest-fitness -Dsonar.sources=app"
+        }
+      }
+    }
+    stage('Deploy to Kubernetes (Minikube)') {
+      steps {
+        sh 'kubectl apply -f k8s/service.yaml && kubectl apply -f k8s/deployment-blue.yaml'
+      }
+    }
+  }
+  post { success { echo 'Build succeeded!' } failure { echo 'Build failed!' } }
+}
